@@ -27,4 +27,12 @@ denso_joint_trajectory_controller:
     open_loop_control: true
     constraints:
       stopped_velocity_tolerance: 0.0
-      goal_time: 0.0
+      goal_time: 0.5
+      joint_1:
+        goal: 0.01
+      joint_2:
+        goal: 0.01
+      joint_3:
+        goal: 0.001
+      joint_4:
+        goal: 0.01
