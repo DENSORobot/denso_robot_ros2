@@ -97,6 +97,9 @@ public:
 
   bool isSlaveSyncMode() const;
 
+  // Controllers were switched. held: one of them has a position command of this robot.
+  void ControllersSwitched(bool held, std::vector<double> & cmd_interface);
+
 private:
   // Store the commands for the real robot
   double cmd_[JOINT_MAX];
@@ -116,6 +119,9 @@ private:
   int send_format_;
   int recv_format_;
   bool verbose_;
+
+  // Sets pos_ and the interface to the last joint values from the robot.
+  void SetToPosition(std::vector<double> & interface);
 
   HRESULT ChangeModeWithClearError(int mode);
 
@@ -153,6 +159,11 @@ private:
   rclcpp::Service<denso_robot_core_interfaces::srv::ChangeMode>::SharedPtr change_mode_srv_;
 
   std::mutex mtx_mode_;
+
+  // A controller has a position command of this robot.
+  bool cmd_held_ = false;
+  // Slave mode has just started at a position read in ChangeMode. That is the first command.
+  bool start_at_position_ = false;
 
   // ROS2 Node Handle
   rclcpp::Node::SharedPtr node_;

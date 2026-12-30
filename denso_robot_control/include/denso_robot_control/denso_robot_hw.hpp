@@ -26,6 +26,9 @@
 #define DENSO_ROBOT_CONTROL__DENSO_ROBOT_HW_HPP_
 
 
+#include <string>
+#include <vector>
+
 #include "denso_robot_control/denso_robot_control.hpp"
 
 namespace denso_robot_control
@@ -47,6 +50,9 @@ public:
   override;
   hardware_interface::CallbackReturn on_deactivate(const rclcpp_lifecycle::State & previous_state)
   override;
+  hardware_interface::return_type perform_command_mode_switch(
+    const std::vector<std::string> & start_interfaces,
+    const std::vector<std::string> & stop_interfaces) override;
   hardware_interface::return_type read(
     const rclcpp::Time & time,
     const rclcpp::Duration & period) override;
@@ -65,6 +71,9 @@ public:
 
 private:
   DensoRobotControl_Ptr drobo_;
+
+  // Per joint: a controller has the position command.
+  std::vector<bool> held_;
 
   std::mutex mtx_mode_;
 

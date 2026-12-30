@@ -375,9 +375,24 @@ bool DensoRobotControl::ChangeModeFunction(
   std::unique_lock<std::mutex> lock_mode(mtx_mode_);
 
   RCLCPP_INFO(rclcpp::get_logger(node_->get_name()), "Change to mode %d.", request->mode);
+  const bool start = request->mode != DensoRobot::SLVMODE_NONE &&
+    eng_->get_Mode() == DensoRobot::SLVMODE_NONE;
+  if (start && (cmd_held_ || FAILED(rob_->ExecCurJnt(joint_)))) {
+    // An active controller's command may be an old target, and slave mode would send it.
+    RCLCPP_ERROR(
+      rclcpp::get_logger(node_->get_name()), "Not changing to slave mode: %s",
+      cmd_held_ ?
+      "a controller is active on the position commands. "
+      "Deactivate it, call ChangeMode, then activate it." :
+      "failed to get the robot's position.");
+    response->hresult = E_FAIL;
+    return true;
+  }
   HRESULT hr = ChangeModeWithClearError(request->mode);
   if (FAILED(hr)) {
     printErrorDescription(hr, "Failed to change mode");
+  } else if (start) {
+    start_at_position_ = true;
   }
   response->hresult = hr;
   return true;
@@ -440,6 +455,36 @@ void DensoRobotControl::Callback_RecvUserIO(
   rob_->put_RecvUserIO(msg);
 }
 
+void DensoRobotControl::ControllersSwitched(bool held, std::vector<double> & cmd_interface)
+{
+  std::unique_lock<std::mutex> lock_mode(mtx_mode_);
+  cmd_held_ = held;
+  if (start_at_position_) {
+    // The new controller may take its start from the command.
+    SetToPosition(cmd_interface);
+  }
+}
+
+void DensoRobotControl::SetToPosition(std::vector<double> & interface)
+{
+  // get robot joints value (conversion based on joint type, e.g. prismatic or revolute)
+  for (int i = 0; i < robot_joints_; i++) {
+    switch (type_[i]) {
+      case 0:    // prismatic
+        pos_[i] = MM_2_M(joint_[i]);
+        break;
+      case 1:    // revolute
+        pos_[i] = DEG_2_RAD(joint_[i]);
+        break;
+      case -1:    // fixed
+      default:
+        pos_[i] = 0.0;
+        break;
+    }
+    interface[i] = pos_[i];
+  }
+}
+
 bool DensoRobotControl::isSlaveSyncMode() const
 {
   if (eng_->get_Mode() & DensoRobot::SLVMODE_SYNC_WAIT) {
@@ -489,30 +534,17 @@ void DensoRobotControl::read(std::vector<double> & pos_interface)
     }
   }
 
-  // get robot joints value (conversion based on joint type, e.g. prismatic or revolute)
-  for (int i = 0; i < robot_joints_; i++) {
-    switch (type_[i]) {
-      case 0:    // prismatic
-        pos_[i] = MM_2_M(joint_[i]);
-        break;
-      case 1:    // revolute
-        pos_[i] = DEG_2_RAD(joint_[i]);
-        break;
-      case -1:    // fixed
-      default:
-        pos_[i] = 0.0;
-        break;
-    }
-    pos_interface[i] = pos_[i];
-  }
-
-  return;
+  SetToPosition(pos_interface);
 }
 
 void DensoRobotControl::write(std::vector<double> & cmd_interface)
 {
   std::unique_lock<std::mutex> lock_mode(mtx_mode_);
   if (eng_->get_Mode() != DensoRobot::SLVMODE_NONE) {
+    if (start_at_position_) {
+      SetToPosition(cmd_interface);
+      start_at_position_ = false;
+    }
     std::vector<double> pose;
     pose.resize(JOINT_MAX);
     int bits = 0x0000;
@@ -589,6 +621,7 @@ void DensoRobotControl::write(std::vector<double> & cmd_interface)
     for (int i = 0; i < robot_joints_; i++) {
       cmd_interface[i] = pos_[i];
     }
+    start_at_position_ = false;
   }
 
   return;

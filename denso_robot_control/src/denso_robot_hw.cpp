@@ -14,6 +14,7 @@
 
 #include "denso_robot_control/denso_robot_hw.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 // #include <limits>
@@ -41,6 +42,7 @@ DensoRobotHW::on_init(const hardware_interface::HardwareInfo & info)
   vel_interface_.resize(info_.joints.size(), std::numeric_limits<double>::quiet_NaN());
   eff_interface_.resize(info_.joints.size(), std::numeric_limits<double>::quiet_NaN());
   cmd_interface_.resize(info_.joints.size(), std::numeric_limits<double>::quiet_NaN());
+  held_.resize(info_.joints.size(), false);
 
   for (const hardware_interface::ComponentInfo & joint : info_.joints) {
     // Denso robots allow exactly one command interface on each joint (POSITION type).
@@ -138,6 +140,18 @@ std::vector<hardware_interface::CommandInterface> DensoRobotHW::export_command_i
 hardware_interface::CallbackReturn
 DensoRobotHW::on_activate(const rclcpp_lifecycle::State & /* previous_state */)
 {
+  {
+    std::unique_lock<std::mutex> lock_mode(mtx_mode_);
+    if (std::find(held_.begin(), held_.end(), true) != held_.end()) {
+      // Activation starts slave mode, and its first cycle would send that controller's command.
+      RCLCPP_ERROR(
+        rclcpp::get_logger("DensoRobotHW"),
+        "Not activating: a controller is active on the position commands. "
+        "Deactivate it, activate the robot, then activate the controller.");
+      return CallbackReturn::FAILURE;
+    }
+  }
+
   RCLCPP_INFO(rclcpp::get_logger("DensoRobotHW"), "Starting DENSO robot drivers ...");
   // TODO: do we really need this wait time ??
   // std::this_thread::sleep_for(std::chrono::seconds(5));
@@ -237,6 +251,29 @@ DensoRobotHW::on_deactivate(const rclcpp_lifecycle::State & /* previous_state */
 
   RCLCPP_INFO(rclcpp::get_logger("DensoRobotHW"), "System successfully stopped !!");
   return CallbackReturn::SUCCESS;
+}
+
+hardware_interface::return_type DensoRobotHW::perform_command_mode_switch(
+  const std::vector<std::string> & start_interfaces,
+  const std::vector<std::string> & stop_interfaces)
+{
+  std::unique_lock<std::mutex> lock_mode(mtx_mode_);
+  const auto has = [](const std::vector<std::string> & interfaces, const std::string & name) {
+      return std::find(interfaces.begin(), interfaces.end(), name) != interfaces.end();
+    };
+  for (size_t i = 0; i < info_.joints.size(); i++) {
+    const std::string name = info_.joints[i].name + "/" + hardware_interface::HW_IF_POSITION;
+    if (has(start_interfaces, name)) {
+      held_[i] = true;
+    } else if (has(stop_interfaces, name)) {
+      held_[i] = false;
+    }
+  }
+  if (drobo_) {
+    drobo_->ControllersSwitched(
+      std::find(held_.begin(), held_.end(), true) != held_.end(), cmd_interface_);
+  }
+  return return_type::OK;
 }
 
 hardware_interface::return_type DensoRobotHW::read(
