@@ -173,7 +173,7 @@ HRESULT BCAPService::StartService()
 
 HRESULT BCAPService::StopService()
 {
-  rclcpp::shutdown();
+  m_svr.reset();
   return S_OK;
 }
 
@@ -995,6 +995,7 @@ int main(int argc, char * argv[])
     rclcpp::spin(node);
     bcapsrv.StopService();
     bcapsrv.Disconnect();
+    rclcpp::shutdown();
     return 0;
   }
 }
