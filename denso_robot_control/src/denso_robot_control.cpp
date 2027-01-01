@@ -607,6 +607,7 @@ void DensoRobotControl::Start()
 
 void DensoRobotControl::Stop()
 {
+  std::unique_lock<std::mutex> lock_mode(mtx_mode_);
   HRESULT hr;
 
   hr = ChangeModeWithClearError(DensoRobot::SLVMODE_NONE);
